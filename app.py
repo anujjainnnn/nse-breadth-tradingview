@@ -1,4 +1,4 @@
-"""Interactive local NSE Market Breadth Dashboard (All NSE, Total Market, Nifty 500 & Thematic)."""
+"""Interactive NSE Market Breadth Dashboard (All NSE, Total Market, Nifty 500 & Thematic)."""
 
 from __future__ import annotations
 
@@ -37,9 +37,9 @@ UNIVERSES: dict[str, str] = {
 
 EMA_CONFIG: tuple[tuple[int, str], ...] = (
     (20, "#2962FF"),
-    (50, "#00C853"),
-    (100, "#FF9800"),
-    (200, "#E91E63"),
+    (50, "#00A854"),
+    (100, "#F59E0B"),
+    (200, "#E11D48"),
 )
 
 
@@ -64,9 +64,46 @@ def load_universe_breadth(prefix: str) -> dict[int, pd.DataFrame]:
     return out
 
 
+def render_kpi_card(ema_len: int, color: str, df: pd.DataFrame) -> str:
+    """Render a compact white KPI card with crisp, untruncated numbers."""
+    latest = df.iloc[-1]
+    prev = df.iloc[-2] if len(df) > 1 else latest
+    delta_cnt = int(latest["count"] - prev["count"])
+    delta_color = "#16A34A" if delta_cnt >= 0 else "#DC2626"
+    delta_bg = "#DCFCE7" if delta_cnt >= 0 else "#FEE2E2"
+    arrow = "▲" if delta_cnt >= 0 else "▼"
+
+    return (
+        f'<div style="background:#FFFFFF;border:1px solid #E2E8F0;border-top:3px solid {color};'
+        'border-radius:10px;padding:12px 14px;box-shadow:0 1px 2px rgba(15,23,42,0.04);">'
+        f'<div style="font-size:12px;font-weight:600;color:#64748B;margin-bottom:4px;">Above {ema_len} EMA</div>'
+        f'<div style="font-size:22px;font-weight:700;color:#0F172A;line-height:1.2;">{latest["pct"]:.1f}%</div>'
+        f'<div style="font-size:13px;font-weight:600;color:#334155;margin-top:3px;">'
+        f'{int(latest["count"])} / {int(latest["total"])} stocks</div>'
+        f'<div style="display:inline-block;margin-top:6px;padding:2px 8px;border-radius:999px;'
+        f'font-size:11px;font-weight:600;background:{delta_bg};color:{delta_color};">'
+        f'{arrow} {delta_cnt:+d} vs prev day</div>'
+        "</div>"
+    )
+
+
 def main() -> None:
     st.set_page_config(page_title="NSE Market Breadth (EMA)", layout="wide")
-    st.title("NSE Market Breadth — Stocks Above Major EMAs")
+
+    st.markdown(
+        """
+        <style>
+        .stApp { background-color: #FFFFFF; color: #0F172A; }
+        .block-container { padding-top: 1.5rem; padding-bottom: 1.5rem; max-width: 1180px; }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    st.markdown(
+        '<h2 style="margin:0 0 4px 0;color:#0F172A;font-size:24px;">NSE Market Breadth — Stocks Above Major EMAs</h2>',
+        unsafe_allow_html=True,
+    )
 
     with st.sidebar:
         st.header("Controls")
@@ -79,41 +116,38 @@ def main() -> None:
         )
         lookback_days = st.slider("History (Trading Days)", min_value=60, max_value=550, value=250, step=10)
 
-        if st.button("Refresh Latest NSE Data", use_container_width=True):
-            with st.spinner("Downloading latest NSE prices & rebuilding CSVs..."):
-                res = subprocess.run(
-                    [sys.executable, str(ROOT / "scripts" / "generate_breadth.py")],
-                    capture_output=True,
-                    text=True,
-                )
-            if res.returncode == 0:
-                st.cache_data.clear()
-                st.success("Data refreshed!")
-                st.rerun()
-            else:
-                st.error(res.stderr or "Refresh failed.")
+        with st.expander("Data Update"):
+            if st.button("Refresh Latest NSE Data", use_container_width=True):
+                with st.spinner("Downloading latest NSE prices & rebuilding CSVs..."):
+                    res = subprocess.run(
+                        [sys.executable, str(ROOT / "scripts" / "generate_breadth.py")],
+                        capture_output=True,
+                        text=True,
+                    )
+                if res.returncode == 0:
+                    st.cache_data.clear()
+                    st.success("Data refreshed!")
+                    st.rerun()
+                else:
+                    st.error(res.stderr or "Refresh failed.")
 
     prefix = UNIVERSES[selected_name]
     data = load_universe_breadth(prefix)
     if not data:
-        st.warning(f"No CSV data found for {selected_name}. Click 'Refresh Latest NSE Data' in the sidebar.")
+        st.warning(f"No CSV data found for {selected_name}.")
         return
 
-    # KPI Cards
+    latest_date = max(df.index.max() for df in data.values() if not df.empty)
+    st.caption(f"{selected_name} • Latest EOD data: {latest_date.strftime('%d %b %Y')}")
+
+    # Compact, readable KPI Cards (no truncation)
     cols = st.columns(4)
-    for col, (ema_len, _) in zip(cols, EMA_CONFIG):
+    for col, (ema_len, color) in zip(cols, EMA_CONFIG):
         df = data.get(ema_len)
         if df is not None and not df.empty:
-            latest = df.iloc[-1]
-            prev = df.iloc[-2] if len(df) > 1 else latest
-            delta_cnt = int(latest["count"] - prev["count"])
-            col.metric(
-                label=f"Above {ema_len} EMA",
-                value=f"{int(latest['count'])} / {int(latest['total'])} ({latest['pct']:.1f}%)",
-                delta=f"{delta_cnt:+d} vs prev day",
-            )
+            col.markdown(render_kpi_card(ema_len, color, df), unsafe_allow_html=True)
 
-    # Interactive Chart
+    # Compact Clean White Chart
     fig = go.Figure()
     is_pct = mode == "Percentage (%)"
     y_col = "pct" if is_pct else "count"
@@ -140,16 +174,25 @@ def main() -> None:
         )
 
     if is_pct:
-        for level, dash_col in [(80, "rgba(255,82,82,0.5)"), (50, "rgba(180,180,180,0.4)"), (20, "rgba(0,200,83,0.5)")]:
+        for level, dash_col in [
+            (80, "rgba(220,38,38,0.45)"),
+            (50, "rgba(100,116,139,0.4)"),
+            (20, "rgba(22,163,74,0.45)"),
+        ]:
             fig.add_hline(y=level, line_dash="dash", line_color=dash_col)
 
     fig.update_layout(
-        template="plotly_dark",
-        title=f"{selected_name} — Stocks Above Major EMAs ({mode})",
+        template="plotly_white",
+        paper_bgcolor="#FFFFFF",
+        plot_bgcolor="#FFFFFF",
+        font={"color": "#0F172A", "size": 12},
+        title={"text": f"{selected_name} — {mode}", "font": {"size": 15, "color": "#0F172A"}},
         yaxis_title="Stocks (%)" if is_pct else "Number of Stocks",
+        xaxis={"gridcolor": "#F1F5F9", "showline": True, "linecolor": "#E2E8F0"},
+        yaxis={"gridcolor": "#F1F5F9", "showline": True, "linecolor": "#E2E8F0"},
         hovermode="x unified",
-        height=560,
-        margin={"l": 40, "r": 20, "t": 50, "b": 40},
+        height=440,
+        margin={"l": 45, "r": 20, "t": 45, "b": 35},
         legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
     )
     st.plotly_chart(fig, use_container_width=True)

@@ -1,0 +1,237 @@
+//@version=6
+indicator("NSE Breadth - Live Intraday Thematic & Sector EMAs", shorttitle="NSE Breadth Intraday", overlay=false, max_labels_count=100)
+
+// ============================================================================
+// LIVE INTRADAY NSE BREADTH (Pure Pine Script v6 - No External Setup Needed)
+// Uses TradingView's live NSE feed. Due to TradingView's 40-symbol limit per
+// script, this covers all <=40 stock thematic/sector indices plus Nifty 50
+// Top-40, and updates live on any timeframe (1m, 5m, 15m, 1H, 4H, 1D).
+// For full Nifty 50, Nifty 500, Nifty Total Market & All NSE Stocks, use the
+// companion Pine Seeds indicator: NSE_Breadth_EOD_All_Indices.pine
+// ============================================================================
+
+string grpMain = "Universe & Timeframe"
+string indexChoice = input.string(
+    "Nifty Bank (14)",
+    "Index / Basket",
+    options = [
+        "Nifty Bank (14)",
+        "Nifty PSU Bank (12)",
+        "Nifty Fin Service (20)",
+        "Nifty IT (10)",
+        "Nifty Auto (15)",
+        "Nifty Pharma (20)",
+        "Nifty Realty (10)",
+        "Nifty Metal (15)",
+        "Nifty India Defence (22)",
+        "Nifty Energy (40)",
+        "Nifty Infra (30)",
+        "Nifty FMCG (15)",
+        "Nifty CPSE (11)",
+        "Nifty 50 (Top 40)",
+        "Custom Watchlist (Max 40)"
+    ],
+    group = grpMain
+)
+
+string tfMode = input.timeframe("", "Calculation Timeframe (blank = Chart TF)", group = grpMain)
+string displayMode = input.string("Count", "Display Mode", options = ["Count", "Percentage (%)"], group = grpMain)
+
+string customCsv = input.text_area(
+    "NSE:RELIANCE,NSE:HDFCBANK,NSE:ICICIBANK,NSE:INFY,NSE:TCS,NSE:SBIN,NSE:LT,NSE:BHARTIARTL,NSE:ITC,NSE:AXISBANK",
+    "Custom Tickers (comma-separated NSE:SYMBOL, max 40)",
+    group = grpMain
+)
+
+string grpEma = "EMA Settings"
+int ema1Len = input.int(20, "EMA 1 Length", minval = 2, group = grpEma)
+int ema2Len = input.int(50, "EMA 2 Length", minval = 2, group = grpEma)
+int ema3Len = input.int(100, "EMA 3 Length", minval = 2, group = grpEma)
+int ema4Len = input.int(200, "EMA 4 Length", minval = 2, group = grpEma)
+
+bool showEma1 = input.bool(true, "Plot EMA 1 Line", group = grpEma)
+bool showEma2 = input.bool(true, "Plot EMA 2 Line", group = grpEma)
+bool showEma3 = input.bool(true, "Plot EMA 3 Line", group = grpEma)
+bool showEma4 = input.bool(true, "Plot EMA 4 Line", group = grpEma)
+bool showTable = input.bool(true, "Show Summary Dashboard Table", group = grpEma)
+
+// Helper to split comma-separated custom tickers safely (capped at 40)
+f_parse_custom(string raw) =>
+    string[] parts = str.split(raw, ",")
+    string[] cleaned = array.new_string()
+    for p in parts
+        string sym = str.trim(p)
+        if sym != "" and array.size(cleaned) < 40
+            array.push(cleaned, sym)
+    cleaned
+
+// Select constant constituent basket per execution (100% Pine v6 loop safe)
+string[] symbols = switch indexChoice
+    "Nifty Bank (14)" => array.from(
+        "NSE:AUBANK", "NSE:AXISBANK", "NSE:BANKBARODA", "NSE:CANBK", "NSE:FEDERALBNK",
+        "NSE:HDFCBANK", "NSE:ICICIBANK", "NSE:IDFCFIRSTB", "NSE:INDUSINDBK", "NSE:KOTAKBANK",
+        "NSE:PNB", "NSE:SBIN", "NSE:UNIONBANK", "NSE:YESBANK"
+    )
+    "Nifty PSU Bank (12)" => array.from(
+        "NSE:BANKBARODA", "NSE:BANKINDIA", "NSE:CANBK", "NSE:CENTRALBK", "NSE:INDIANB",
+        "NSE:IOB", "NSE:MAHABANK", "NSE:PNB", "NSE:PSB", "NSE:SBIN",
+        "NSE:UCOBANK", "NSE:UNIONBANK"
+    )
+    "Nifty Fin Service (20)" => array.from(
+        "NSE:AXISBANK", "NSE:BAJAJFINSV", "NSE:BAJFINANCE", "NSE:BSE", "NSE:CHOLAFIN",
+        "NSE:HDFCBANK", "NSE:HDFCLIFE", "NSE:ICICIBANK", "NSE:ICICIGI", "NSE:JIOFIN",
+        "NSE:KOTAKBANK", "NSE:LICHSGFIN", "NSE:MFSL", "NSE:MUTHOOTFIN", "NSE:PFC",
+        "NSE:RECLTD", "NSE:SBICARD", "NSE:SBILIFE", "NSE:SBIN", "NSE:SHRIRAMFIN"
+    )
+    "Nifty IT (10)" => array.from(
+        "NSE:COFORGE", "NSE:HCLTECH", "NSE:INFY", "NSE:LTM", "NSE:MPHASIS",
+        "NSE:OFSS", "NSE:PERSISTENT", "NSE:TCS", "NSE:TECHM", "NSE:WIPRO"
+    )
+    "Nifty Auto (15)" => array.from(
+        "NSE:ASHOKLEY", "NSE:BAJAJ_AUTO", "NSE:BHARATFORG", "NSE:BOSCHLTD", "NSE:EICHERMOT",
+        "NSE:HEROMOTOCO", "NSE:HYUNDAI", "NSE:M&M", "NSE:MARUTI", "NSE:MOTHERSON",
+        "NSE:SONACOMS", "NSE:TIINDIA", "NSE:TMPV", "NSE:TVSMOTOR", "NSE:UNOMINDA"
+    )
+    "Nifty Pharma (20)" => array.from(
+        "NSE:ABBOTINDIA", "NSE:AJANTPHARM", "NSE:ALKEM", "NSE:AUROPHARMA", "NSE:BIOCON",
+        "NSE:CIPLA", "NSE:DIVISLAB", "NSE:DRREDDY", "NSE:GLAND", "NSE:GLENMARK",
+        "NSE:IPCALAB", "NSE:LAURUSLABS", "NSE:LUPIN", "NSE:MANKIND", "NSE:PPLPHARMA",
+        "NSE:SAILIFE", "NSE:SUNPHARMA", "NSE:TORNTPHARM", "NSE:WOCKPHARMA", "NSE:ZYDUSLIFE"
+    )
+    "Nifty Realty (10)" => array.from(
+        "NSE:ABREL", "NSE:ANANTRAJ", "NSE:BRIGADE", "NSE:DLF", "NSE:GODREJPROP",
+        "NSE:LODHA", "NSE:OBEROIRLTY", "NSE:PHOENIXLTD", "NSE:PRESTIGE", "NSE:SOBHA"
+    )
+    "Nifty Metal (15)" => array.from(
+        "NSE:ADANIENT", "NSE:APLAPOLLO", "NSE:HINDALCO", "NSE:HINDCOPPER", "NSE:HINDZINC",
+        "NSE:JINDALSTEL", "NSE:JSL", "NSE:JSWSTEEL", "NSE:LLOYDSME", "NSE:NATIONALUM",
+        "NSE:NMDC", "NSE:SAIL", "NSE:TATASTEEL", "NSE:VAML", "NSE:VEDL"
+    )
+    "Nifty India Defence (22)" => array.from(
+        "NSE:AEQUS", "NSE:APOLLO", "NSE:ASTRAMICRO", "NSE:AXISCADES", "NSE:BDL",
+        "NSE:BEL", "NSE:BEML", "NSE:BHARATFORG", "NSE:CENTUM", "NSE:COCHINSHIP",
+        "NSE:DATAPATTNS", "NSE:DYNAMATECH", "NSE:GRSE", "NSE:HAL", "NSE:MAZDOCK",
+        "NSE:MIDHANI", "NSE:MTARTECH", "NSE:PARAS", "NSE:SIGMAADV", "NSE:SOLARINDS",
+        "NSE:UNIMECH", "NSE:ZENTEC"
+    )
+    "Nifty Energy (40)" => array.from(
+        "NSE:ABB", "NSE:ADANIENSOL", "NSE:ADANIGREEN", "NSE:ADANIPOWER", "NSE:AEGISLOG",
+        "NSE:ATGL", "NSE:BHEL", "NSE:BPCL", "NSE:CASTROLIND", "NSE:CESC",
+        "NSE:CGPOWER", "NSE:COALINDIA", "NSE:ENRIN", "NSE:GAIL", "NSE:GVT&D",
+        "NSE:HINDPETRO", "NSE:IGL", "NSE:INOXWIND", "NSE:IOC", "NSE:JPPOWER",
+        "NSE:JSWENERGY", "NSE:MGL", "NSE:NAVA", "NSE:NHPC", "NSE:NLCINDIA",
+        "NSE:NTPC", "NSE:NTPCGREEN", "NSE:OIL", "NSE:ONGC", "NSE:PETRONET",
+        "NSE:POWERGRID", "NSE:POWERINDIA", "NSE:RELIANCE", "NSE:RPOWER", "NSE:SIEMENS",
+        "NSE:SUZLON", "NSE:TATAPOWER", "NSE:TDPOWERSYS", "NSE:THERMAX", "NSE:TORNTPOWER"
+    )
+    "Nifty Infra (30)" => array.from(
+        "NSE:ADANIGREEN", "NSE:ADANIPORTS", "NSE:ADANIPOWER", "NSE:APOLLOHOSP", "NSE:ASHOKLEY",
+        "NSE:BHARATFORG", "NSE:BHARTIARTL", "NSE:BPCL", "NSE:CGPOWER", "NSE:CUMMINSIND",
+        "NSE:DLF", "NSE:FORTIS", "NSE:GAIL", "NSE:GRASIM", "NSE:GVT&D",
+        "NSE:HINDPETRO", "NSE:INDHOTEL", "NSE:INDIGO", "NSE:INDUSTOWER", "NSE:IOC",
+        "NSE:LT", "NSE:MAXHEALTH", "NSE:MOTHERSON", "NSE:NTPC", "NSE:ONGC",
+        "NSE:POWERGRID", "NSE:RELIANCE", "NSE:SUZLON", "NSE:TATAPOWER", "NSE:ULTRACEMCO"
+    )
+    "Nifty FMCG (15)" => array.from(
+        "NSE:BRITANNIA", "NSE:COLPAL", "NSE:DABUR", "NSE:GODFRYPHLP", "NSE:GODREJCP",
+        "NSE:HINDUNILVR", "NSE:ITC", "NSE:MARICO", "NSE:NESTLEIND", "NSE:PATANJALI",
+        "NSE:RADICO", "NSE:TATACONSUM", "NSE:UBL", "NSE:UNITDSPR", "NSE:VBL"
+    )
+    "Nifty CPSE (11)" => array.from(
+        "NSE:BEL", "NSE:COALINDIA", "NSE:COCHINSHIP", "NSE:NBCC", "NSE:NHPC",
+        "NSE:NLCINDIA", "NSE:NTPC", "NSE:OIL", "NSE:ONGC", "NSE:POWERGRID", "NSE:SJVN"
+    )
+    "Nifty 50 (Top 40)" => array.from(
+        "NSE:RELIANCE", "NSE:HDFCBANK", "NSE:ICICIBANK", "NSE:BHARTIARTL", "NSE:TCS",
+        "NSE:INFY", "NSE:SBIN", "NSE:LT", "NSE:ITC", "NSE:AXISBANK",
+        "NSE:KOTAKBANK", "NSE:BAJFINANCE", "NSE:M&M", "NSE:HINDUNILVR", "NSE:SUNPHARMA",
+        "NSE:NTPC", "NSE:MARUTI", "NSE:ULTRACEMCO", "NSE:HCLTECH", "NSE:TITAN",
+        "NSE:POWERGRID", "NSE:TMPV", "NSE:ONGC", "NSE:BEL", "NSE:TRENT",
+        "NSE:JSWSTEEL", "NSE:TATASTEEL", "NSE:COALINDIA", "NSE:ADANIPORTS", "NSE:BAJAJ_AUTO",
+        "NSE:ASIANPAINT", "NSE:GRASIM", "NSE:HINDALCO", "NSE:TECHM", "NSE:SHRIRAMFIN",
+        "NSE:NESTLEIND", "NSE:CIPLA", "NSE:DRREDDY", "NSE:EICHERMOT", "NSE:INDIGO"
+    )
+    => f_parse_custom(customCsv)
+
+string calcTf = tfMode == "" ? timeframe.period : tfMode
+
+int cnt1 = 0
+int cnt2 = 0
+int cnt3 = 0
+int cnt4 = 0
+int validTotal1 = 0
+int validTotal2 = 0
+int validTotal3 = 0
+int validTotal4 = 0
+
+int nSyms = array.size(symbols)
+if nSyms > 0
+    for i = 0 to nSyms - 1
+        string sym = array.get(symbols, i)
+        [c, e1, e2, e3, e4] = request.security(
+            sym,
+            calcTf,
+            [close, ta.ema(close, ema1Len), ta.ema(close, ema2Len), ta.ema(close, ema3Len), ta.ema(close, ema4Len)],
+            ignore_invalid_symbol = true
+        )
+        if not na(c)
+            if not na(e1)
+                validTotal1 += 1
+                if c > e1
+                    cnt1 += 1
+            if not na(e2)
+                validTotal2 += 1
+                if c > e2
+                    cnt2 += 1
+            if not na(e3)
+                validTotal3 += 1
+                if c > e3
+                    cnt3 += 1
+            if not na(e4)
+                validTotal4 += 1
+                if c > e4
+                    cnt4 += 1
+
+bool isPct = displayMode == "Percentage (%)"
+float val1 = validTotal1 > 0 ? (isPct ? (cnt1 * 100.0 / validTotal1) : cnt1) : na
+float val2 = validTotal2 > 0 ? (isPct ? (cnt2 * 100.0 / validTotal2) : cnt2) : na
+float val3 = validTotal3 > 0 ? (isPct ? (cnt3 * 100.0 / validTotal3) : cnt3) : na
+float val4 = validTotal4 > 0 ? (isPct ? (cnt4 * 100.0 / validTotal4) : cnt4) : na
+
+plot(showEma1 ? val1 : na, title="Above EMA 1", color=color.new(#2962FF, 0), linewidth=2)
+plot(showEma2 ? val2 : na, title="Above EMA 2", color=color.new(#00C853, 0), linewidth=2)
+plot(showEma3 ? val3 : na, title="Above EMA 3", color=color.new(#FF9800, 0), linewidth=2)
+plot(showEma4 ? val4 : na, title="Above EMA 4", color=color.new(#E91E63, 0), linewidth=2)
+
+// Reference levels when displaying percentage
+hline(isPct ? 80 : na, "Overbought (80%)", color=color.new(color.red, 55), linestyle=hline.style_dashed)
+hline(isPct ? 50 : na, "Midline (50%)", color=color.new(color.gray, 55), linestyle=hline.style_dotted)
+hline(isPct ? 20 : na, "Oversold (20%)", color=color.new(color.green, 55), linestyle=hline.style_dashed)
+
+// Summary Table
+if showTable and barstate.islast
+    var table tbl = table.new(position.top_right, 4, 6, bgcolor=color.new(#131722, 10), border_color=color.new(color.gray, 60), border_width=1)
+    table.cell(tbl, 0, 0, indexChoice, text_color=color.white, bgcolor=color.new(#2962FF, 20), text_size=size.small)
+    table.cell(tbl, 1, 0, "Above", text_color=color.white, bgcolor=color.new(#2962FF, 20), text_size=size.small)
+    table.cell(tbl, 2, 0, "Total", text_color=color.white, bgcolor=color.new(#2962FF, 20), text_size=size.small)
+    table.cell(tbl, 3, 0, "%", text_color=color.white, bgcolor=color.new(#2962FF, 20), text_size=size.small)
+
+    int[] lens = array.from(ema1Len, ema2Len, ema3Len, ema4Len)
+    int[] cnts = array.from(cnt1, cnt2, cnt3, cnt4)
+    int[] tots = array.from(validTotal1, validTotal2, validTotal3, validTotal4)
+    color[] cols = array.from(#2962FF, #00C853, #FF9800, #E91E63)
+
+    for r = 0 to 3
+        int cVal = array.get(cnts, r)
+        int tVal = array.get(tots, r)
+        float pct = tVal > 0 ? (cVal * 100.0 / tVal) : 0.0
+        color rowCol = array.get(cols, r)
+        table.cell(tbl, 0, r + 1, str.tostring(array.get(lens, r)) + " EMA", text_color=rowCol, text_size=size.small)
+        table.cell(tbl, 1, r + 1, str.tostring(cVal), text_color=color.white, text_size=size.small)
+        table.cell(tbl, 2, r + 1, str.tostring(tVal), text_color=color.silver, text_size=size.small)
+        table.cell(tbl, 3, r + 1, str.tostring(pct, "#.0") + "%", text_color=pct >= 50 ? color.lime : color.red, text_size=size.small)
+
+    table.cell(tbl, 0, 5, "TF: " + calcTf, text_color=color.silver, text_size=size.tiny)
+    table.cell(tbl, 1, 5, "Live NSE", text_color=color.silver, text_size=size.tiny)
+    table.cell(tbl, 2, 5, "Tickers: " + str.tostring(nSyms), text_color=color.silver, text_size=size.tiny)
+    table.cell(tbl, 3, 5, displayMode, text_color=color.silver, text_size=size.tiny)

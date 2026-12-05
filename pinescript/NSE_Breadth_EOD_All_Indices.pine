@@ -1,0 +1,112 @@
+//@version=6
+indicator("NSE Breadth - EOD All Stocks & Indices (Pine Seeds)", shorttitle="NSE Breadth EOD", overlay=false)
+
+// ============================================================================
+// DAILY (EOD) NSE MARKET BREADTH VIA TRADINGVIEW PINE SEEDS
+// Covers: Nifty 50 (all 50), Nifty 500, Nifty Total Market (750), All NSE
+// Stocks (~2,400+), Midcap 150, Smallcap 250, and Major Thematic Indices.
+// Requires your GitHub Pine Seeds repository connected to TradingView.
+// Note: request.seed() operates on Daily (1D) or higher timeframes.
+// ============================================================================
+
+string grpSeed = "Pine Seeds Data Source"
+string seedRepo = input.string("seed_nse_breadth", "GitHub Pine Seeds Source Name", group = grpSeed, tooltip = "Exact GitHub repository name (must match symbol_info/<repo>.json)")
+
+string indexChoice = input.string(
+    "Nifty 50",
+    "Index / Universe",
+    options = [
+        "Nifty 50",
+        "Nifty 500",
+        "Nifty Total Market",
+        "All NSE Stocks",
+        "Nifty Midcap 150",
+        "Nifty Smallcap 250",
+        "Nifty Bank",
+        "Nifty PSU Bank",
+        "Nifty Financial Services",
+        "Nifty IT",
+        "Nifty Auto",
+        "Nifty Pharma",
+        "Nifty Realty",
+        "Nifty Metal",
+        "Nifty India Defence",
+        "Nifty Energy",
+        "Nifty Infrastructure",
+        "Nifty FMCG",
+        "Nifty CPSE"
+    ],
+    group = grpSeed
+)
+
+string displayMode = input.string("Count", "Display Mode", options = ["Count", "Percentage (%)"], group = grpSeed)
+
+string grpPlots = "Display Options"
+bool show20 = input.bool(true, "Show Above 20 EMA", group = grpPlots)
+bool show50 = input.bool(true, "Show Above 50 EMA", group = grpPlots)
+bool show100 = input.bool(true, "Show Above 100 EMA", group = grpPlots)
+bool show200 = input.bool(true, "Show Above 200 EMA", group = grpPlots)
+bool showTable = input.bool(true, "Show Summary Dashboard Table", group = grpPlots)
+
+string prefix = switch indexChoice
+    "Nifty 50"                 => "NIFTY50"
+    "Nifty 500"                => "NIFTY500"
+    "Nifty Total Market"       => "NIFTY_TOTAL_MKT"
+    "All NSE Stocks"           => "ALL_NSE"
+    "Nifty Midcap 150"         => "NIFTY_MIDCAP150"
+    "Nifty Smallcap 250"       => "NIFTY_SMALLCAP250"
+    "Nifty Bank"               => "NIFTY_BANK"
+    "Nifty PSU Bank"           => "NIFTY_PSUBANK"
+    "Nifty Financial Services" => "NIFTY_FIN"
+    "Nifty IT"                 => "NIFTY_IT"
+    "Nifty Auto"               => "NIFTY_AUTO"
+    "Nifty Pharma"             => "NIFTY_PHARMA"
+    "Nifty Realty"             => "NIFTY_REALTY"
+    "Nifty Metal"              => "NIFTY_METAL"
+    "Nifty India Defence"      => "NIFTY_DEFENCE"
+    "Nifty Energy"             => "NIFTY_ENERGY"
+    "Nifty Infrastructure"     => "NIFTY_INFRA"
+    "Nifty FMCG"               => "NIFTY_FMCG"
+    => "NIFTY_CPSE"
+
+// Each Pine Seed CSV stores: close = count above EMA, volume = eligible universe size
+[c20,  t20]  = request.seed(seedRepo, prefix + "_EMA20",  [close, volume])
+[c50,  t50]  = request.seed(seedRepo, prefix + "_EMA50",  [close, volume])
+[c100, t100] = request.seed(seedRepo, prefix + "_EMA100", [close, volume])
+[c200, t200] = request.seed(seedRepo, prefix + "_EMA200", [close, volume])
+
+bool isPct = displayMode == "Percentage (%)"
+float v20  = not na(c20)  and t20  > 0 ? (isPct ? (c20  * 100.0 / t20)  : c20)  : na
+float v50  = not na(c50)  and t50  > 0 ? (isPct ? (c50  * 100.0 / t50)  : c50)  : na
+float v100 = not na(c100) and t100 > 0 ? (isPct ? (c100 * 100.0 / t100) : c100) : na
+float v200 = not na(c200) and t200 > 0 ? (isPct ? (c200 * 100.0 / t200) : c200) : na
+
+plot(show20  ? v20  : na, title="Above 20 EMA",  color=color.new(#2962FF, 0), linewidth=2)
+plot(show50  ? v50  : na, title="Above 50 EMA",  color=color.new(#00C853, 0), linewidth=2)
+plot(show100 ? v100 : na, title="Above 100 EMA", color=color.new(#FF9800, 0), linewidth=2)
+plot(show200 ? v200 : na, title="Above 200 EMA", color=color.new(#E91E63, 0), linewidth=2)
+
+hline(isPct ? 80 : na, "Overbought (80%)", color=color.new(color.red, 55), linestyle=hline.style_dashed)
+hline(isPct ? 50 : na, "Midline (50%)",    color=color.new(color.gray, 55), linestyle=hline.style_dotted)
+hline(isPct ? 20 : na, "Oversold (20%)",   color=color.new(color.green, 55), linestyle=hline.style_dashed)
+
+if showTable and barstate.islast
+    var table tbl = table.new(position.top_right, 4, 5, bgcolor=color.new(#131722, 10), border_color=color.new(color.gray, 60), border_width=1)
+    table.cell(tbl, 0, 0, indexChoice, text_color=color.white, bgcolor=color.new(#2962FF, 20), text_size=size.small)
+    table.cell(tbl, 1, 0, "Above", text_color=color.white, bgcolor=color.new(#2962FF, 20), text_size=size.small)
+    table.cell(tbl, 2, 0, "Total", text_color=color.white, bgcolor=color.new(#2962FF, 20), text_size=size.small)
+    table.cell(tbl, 3, 0, "%", text_color=color.white, bgcolor=color.new(#2962FF, 20), text_size=size.small)
+
+    string[] labels = array.from("20 EMA", "50 EMA", "100 EMA", "200 EMA")
+    float[] cnts = array.from(c20, c50, c100, c200)
+    float[] tots = array.from(t20, t50, t100, t200)
+    color[] cols = array.from(#2962FF, #00C853, #FF9800, #E91E63)
+
+    for r = 0 to 3
+        float cVal = array.get(cnts, r)
+        float tVal = array.get(tots, r)
+        float pct = not na(cVal) and tVal > 0 ? (cVal * 100.0 / tVal) : na
+        table.cell(tbl, 0, r + 1, array.get(labels, r), text_color=array.get(cols, r), text_size=size.small)
+        table.cell(tbl, 1, r + 1, not na(cVal) ? str.tostring(math.round(cVal)) : "na", text_color=color.white, text_size=size.small)
+        table.cell(tbl, 2, r + 1, not na(tVal) ? str.tostring(math.round(tVal)) : "na", text_color=color.silver, text_size=size.small)
+        table.cell(tbl, 3, r + 1, not na(pct) ? str.tostring(pct, "#.0") + "%" : "na", text_color=(not na(pct) and pct >= 50) ? color.lime : color.red, text_size=size.small)

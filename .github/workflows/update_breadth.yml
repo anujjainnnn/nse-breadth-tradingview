@@ -2,7 +2,10 @@ name: Update NSE Breadth Pine Seeds
 
 on:
   schedule:
-    # Mon-Fri at 11:15 UTC (16:45 IST, after NSE market close & EOD data sync)
+    # Mon-Fri IST updates: 10:00 AM, 12:30 PM, 2:30 PM, and 4:45 PM IST
+    - cron: "30 4 * * 1-5"
+    - cron: "0 7 * * 1-5"
+    - cron: "0 9 * * 1-5"
     - cron: "15 11 * * 1-5"
   workflow_dispatch:
 
@@ -28,7 +31,7 @@ jobs:
 
       - name: Generate NSE breadth CSVs and symbol_info
         run: |
-          python scripts/generate_breadth.py --repo-name "${{ github.event.repository.name }}" --force-full
+          python scripts/generate_breadth.py --repo-name "nse-breadth-tradingview" --force-full
 
       - name: Commit and push updated Pine Seeds data
         run: |

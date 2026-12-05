@@ -2,10 +2,7 @@ name: Update NSE Breadth Pine Seeds
 
 on:
   schedule:
-    # Mon-Fri IST updates: 10:00 AM, 12:30 PM, 2:30 PM, and 4:45 PM IST
-    - cron: "30 4 * * 1-5"
-    - cron: "0 7 * * 1-5"
-    - cron: "0 9 * * 1-5"
+    # Mon-Fri at 11:15 UTC (4:45 PM IST, daily EOD after NSE close)
     - cron: "15 11 * * 1-5"
   workflow_dispatch:
 

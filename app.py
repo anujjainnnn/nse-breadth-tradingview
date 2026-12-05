@@ -1,4 +1,4 @@
-"""Interactive NSE Market Breadth Dashboard (All NSE, Total Market, Nifty 500 & Thematic)."""
+"""Interactive NSE Daily Market Breadth Dashboard (All NSE, Total Market, Nifty 500 & Thematic)."""
 
 from __future__ import annotations
 
@@ -6,19 +6,12 @@ import subprocess
 import sys
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
-import yfinance as yf
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
-SCRIPTS_DIR = ROOT / "scripts"
-if str(SCRIPTS_DIR) not in sys.path:
-    sys.path.insert(0, str(SCRIPTS_DIR))
-
-import generate_breadth as gb  # noqa: E402
 
 UNIVERSES: dict[str, str] = {
     "Nifty 50": "NIFTY50",
@@ -42,8 +35,6 @@ UNIVERSES: dict[str, str] = {
     "Nifty CPSE": "NIFTY_CPSE",
 }
 
-SPEC_BY_KEY = {spec.key: spec for spec in gb.INDEX_SPECS}
-
 EMA_CONFIG: tuple[tuple[int, str], ...] = (
     (20, "#2962FF"),
     (50, "#00A854"),
@@ -54,7 +45,7 @@ EMA_CONFIG: tuple[tuple[int, str], ...] = (
 
 @st.cache_data(ttl=300)
 def load_universe_breadth_eod(prefix: str) -> dict[int, pd.DataFrame]:
-    """Load precomputed EOD EMA breadth CSVs for a given universe prefix."""
+    """Load daily EOD EMA breadth CSVs for a given universe prefix."""
     out: dict[int, pd.DataFrame] = {}
     for ema_len, _ in EMA_CONFIG:
         csv_path = DATA_DIR / f"{prefix}_EMA{ema_len}.csv"
@@ -70,62 +61,6 @@ def load_universe_breadth_eod(prefix: str) -> dict[int, pd.DataFrame]:
         df["total"] = df["total"].astype(int)
         df["pct"] = (df["count"] / df["total"]) * 100.0
         out[ema_len] = df.set_index("date")
-    return out
-
-
-@st.cache_data(ttl=300, show_spinner=False)
-def fetch_live_intraday_breadth(prefix: str, interval: str) -> dict[int, pd.DataFrame]:
-    """Fetch near-real-time breadth from Yahoo Finance for the selected universe."""
-    spec = SPEC_BY_KEY[prefix]
-    universes = gb.load_universe_symbols([spec])
-    syms = universes[prefix]
-    yf_tickers = [f"{s}.NS" for s in syms]
-
-    period = "2y" if interval == "1d" else ("60d" if interval == "1h" else "30d")
-    batch_size = 200
-    frames: list[pd.DataFrame] = []
-
-    for idx in range(0, len(yf_tickers), batch_size):
-        batch = yf_tickers[idx : idx + batch_size]
-        df = yf.download(
-            tickers=batch,
-            period=period,
-            interval=interval,
-            auto_adjust=False,
-            actions=False,
-            threads=True,
-            progress=False,
-        )
-        if df.empty:
-            continue
-        close = df["Close"] if isinstance(df.columns, pd.MultiIndex) else df[["Close"]].rename(
-            columns={"Close": batch[0]}
-        )
-        close.columns = [str(c).removesuffix(".NS") for c in close.columns]
-        frames.append(close)
-
-    if not frames:
-        return {}
-
-    prices = pd.concat(frames, axis=1)
-    prices = prices.loc[:, ~prices.columns.duplicated()].sort_index()
-    if getattr(prices.index, "tz", None) is not None:
-        prices.index = prices.index.tz_convert("Asia/Kolkata").tz_localize(None)
-
-    min_active = max(1, int(0.05 * prices.shape[1]))
-    prices = prices[prices.notna().sum(axis=1) >= min_active].astype(np.float64)
-
-    out: dict[int, pd.DataFrame] = {}
-    for ema_len, _ in EMA_CONFIG:
-        ema_df = prices.ewm(span=ema_len, adjust=False, min_periods=ema_len).mean()
-        eligible = prices.notna() & ema_df.notna()
-        above = eligible & (prices > ema_df)
-        total = eligible.sum(axis=1).astype(int)
-        count = above.sum(axis=1).astype(int)
-        res = pd.DataFrame({"count": count, "total": total}, index=prices.index)
-        res = res[res["total"] > 0]
-        res["pct"] = (res["count"] / res["total"]) * 100.0
-        out[ema_len] = res
     return out
 
 
@@ -152,7 +87,7 @@ def render_kpi_grid(data: dict[int, pd.DataFrame]) -> str:
             f'{int(latest["count"])} / {int(latest["total"])} stocks</div>'
             f'<div style="display:inline-block;margin-top:6px;padding:2px 8px;border-radius:999px;'
             f'font-size:11px;font-weight:600;background:{delta_bg};color:{delta_color};">'
-            f'{arrow} {delta_cnt:+d} vs prev bar</div>'
+            f'{arrow} {delta_cnt:+d} vs prev day</div>'
             "</div>"
         )
 
@@ -162,43 +97,79 @@ def render_kpi_grid(data: dict[int, pd.DataFrame]) -> str:
     )
 
 
-def render_chart_section(
-    selected_name: str,
-    prefix: str,
-    mode: str,
-    selected_emas: list[int],
-    lookback_bars: int,
-    live_mode: bool,
-    live_interval: str,
-) -> None:
-    """Render KPI cards and interactive chart (supports optional live auto-refresh)."""
-    if live_mode:
-        with st.spinner(f"Fetching live {live_interval} data for {selected_name}..."):
-            data = fetch_live_intraday_breadth(prefix, live_interval)
-        source_label = f"Live Yahoo Finance ({live_interval})"
-    else:
-        data = load_universe_breadth_eod(prefix)
-        source_label = "Auto-updated EOD/Intraday Snapshot"
+def main() -> None:
+    st.set_page_config(
+        page_title="NSE Market Breadth",
+        layout="wide",
+        initial_sidebar_state="auto",
+    )
 
+    st.markdown(
+        """
+        <style>
+        .stApp { background-color: #FFFFFF; color: #0F172A; }
+        .block-container {
+            padding-top: 3.5rem;
+            padding-bottom: 1.25rem;
+            padding-left: 1.5rem;
+            padding-right: 1.5rem;
+            max-width: 100%;
+        }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    st.markdown(
+        '<h2 style="margin:0 0 4px 0;color:#0F172A;font-size:22px;">NSE Market Breadth</h2>',
+        unsafe_allow_html=True,
+    )
+
+    with st.sidebar:
+        st.header("Controls")
+        selected_name = st.selectbox("Index / Universe", list(UNIVERSES.keys()), index=3)
+        mode = st.radio("Display Mode", ["Percentage (%)", "Count (No. of Stocks)"], index=0)
+        selected_emas = st.multiselect(
+            "Visible EMAs",
+            [20, 50, 100, 200],
+            default=[20, 50, 100, 200],
+        )
+        lookback_days = st.slider("History (Trading Days)", min_value=60, max_value=550, value=250, step=10)
+
+        with st.expander("Manual Data Refresh"):
+            if st.button("Refresh Latest NSE EOD Data", use_container_width=True):
+                with st.spinner("Downloading latest NSE daily closes & rebuilding CSVs..."):
+                    res = subprocess.run(
+                        [sys.executable, str(ROOT / "scripts" / "generate_breadth.py")],
+                        capture_output=True,
+                        text=True,
+                    )
+                if res.returncode == 0:
+                    st.cache_data.clear()
+                    st.success("Data refreshed!")
+                    st.rerun()
+                else:
+                    st.error(res.stderr or "Refresh failed.")
+
+    prefix = UNIVERSES[selected_name]
+    data = load_universe_breadth_eod(prefix)
     if not data:
-        st.warning(f"No data available for {selected_name} on this timeframe yet.")
+        st.warning(f"No daily CSV data found for {selected_name}.")
         return
 
-    latest_ts = max(df.index.max() for df in data.values() if not df.empty)
-    ts_fmt = "%d %b %Y %H:%M" if (live_mode and live_interval != "1d") else "%d %b %Y"
-    st.caption(f"{selected_name} • {source_label} • Latest bar: {latest_ts.strftime(ts_fmt)}")
+    latest_date = max(df.index.max() for df in data.values() if not df.empty)
+    st.caption(f"{selected_name} • Daily EOD • Latest close: {latest_date.strftime('%d %b %Y')}")
 
     st.markdown(render_kpi_grid(data), unsafe_allow_html=True)
 
     fig = go.Figure()
     is_pct = mode == "Percentage (%)"
     y_col = "pct" if is_pct else "count"
-    hover_dt = "%d %b %Y %H:%M" if (live_mode and live_interval != "1d") else "%d %b %Y"
 
     for ema_len, color in EMA_CONFIG:
         if ema_len not in selected_emas or ema_len not in data:
             continue
-        df = data[ema_len].tail(lookback_bars)
+        df = data[ema_len].tail(lookback_days)
         fig.add_trace(
             go.Scatter(
                 x=df.index,
@@ -209,7 +180,7 @@ def render_chart_section(
                 customdata=df[["count", "total", "pct"]],
                 hovertemplate=(
                     f"<b>{ema_len} EMA</b><br>"
-                    f"Time: %{{x|{hover_dt}}}<br>"
+                    "Date: %{x|%d %b %Y}<br>"
                     "Count: %{customdata[0]} / %{customdata[1]}<br>"
                     "Breadth: %{customdata[2]:.1f}%<extra></extra>"
                 ),
@@ -240,88 +211,6 @@ def render_chart_section(
         legend={"orientation": "h", "yanchor": "bottom", "y": 1.02, "xanchor": "right", "x": 1},
     )
     st.plotly_chart(fig, use_container_width=True)
-
-
-def main() -> None:
-    st.set_page_config(
-        page_title="NSE Market Breadth (EMA)",
-        layout="wide",
-        initial_sidebar_state="auto",
-    )
-
-    st.markdown(
-        """
-        <style>
-        .stApp { background-color: #FFFFFF; color: #0F172A; }
-        .block-container {
-            padding-top: 1.25rem;
-            padding-bottom: 1.25rem;
-            padding-left: 1.5rem;
-            padding-right: 1.5rem;
-            max-width: 100%;
-        }
-        </style>
-        """,
-        unsafe_allow_html=True,
-    )
-
-    st.markdown(
-        '<h2 style="margin:0 0 2px 0;color:#0F172A;font-size:22px;">NSE Market Breadth — Stocks Above Major EMAs</h2>',
-        unsafe_allow_html=True,
-    )
-
-    with st.sidebar:
-        st.header("Controls")
-        selected_name = st.selectbox("Index / Universe", list(UNIVERSES.keys()), index=3)
-        mode = st.radio("Display Mode", ["Percentage (%)", "Count (No. of Stocks)"], index=0)
-        selected_emas = st.multiselect(
-            "Visible EMAs",
-            [20, 50, 100, 200],
-            default=[20, 50, 100, 200],
-        )
-        lookback_bars = st.slider("History (Bars)", min_value=60, max_value=550, value=250, step=10)
-
-        st.divider()
-        live_mode = st.toggle("Live Intraday Mode (Auto-Refresh)", value=False)
-        live_interval = "1d"
-        auto_refresh = False
-        if live_mode:
-            tf_map = {
-                "Daily EMAs (Live Today)": "1d",
-                "1-Hour Intraday EMAs": "1h",
-                "15-Min Intraday EMAs": "15m",
-            }
-            tf_label = st.selectbox("Intraday Timeframe", list(tf_map.keys()), index=0)
-            live_interval = tf_map[tf_label]
-            auto_refresh = st.checkbox("Auto-refresh every 5 min", value=True)
-            if selected_name in ("All NSE Stocks (EQ)", "Nifty Total Market", "Nifty 500"):
-                st.caption("Large universes take ~15–60s to fetch live from Yahoo Finance.")
-
-        with st.expander("Manual Full Rebuild"):
-            if st.button("Refresh All Saved CSVs", use_container_width=True):
-                with st.spinner("Downloading latest NSE prices & rebuilding CSVs..."):
-                    res = subprocess.run(
-                        [sys.executable, str(ROOT / "scripts" / "generate_breadth.py")],
-                        capture_output=True,
-                        text=True,
-                    )
-                if res.returncode == 0:
-                    st.cache_data.clear()
-                    st.success("Data refreshed!")
-                    st.rerun()
-                else:
-                    st.error(res.stderr or "Refresh failed.")
-
-    prefix = UNIVERSES[selected_name]
-
-    if live_mode and auto_refresh:
-        @st.fragment(run_every=300)
-        def _live_fragment() -> None:
-            render_chart_section(selected_name, prefix, mode, selected_emas, lookback_bars, True, live_interval)
-
-        _live_fragment()
-    else:
-        render_chart_section(selected_name, prefix, mode, selected_emas, lookback_bars, live_mode, live_interval)
 
 
 if __name__ == "__main__":
